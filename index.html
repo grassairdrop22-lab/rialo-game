@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Rialo Pixel Game (Single file)</title>
+  <style>
+    html,body { height:100%; margin:0; background:#0b1020; }
+    #game-container { width:100%; height:100vh; display:flex; align-items:center; justify-content:center; }
+    .instructions { position:fixed; left:12px; top:12px; color:#dfe7ff; font-family:monospace; font-size:13px; background:rgba(0,0,0,0.4); padding:8px 10px; border-radius:6px; }
+  </style>
+</head>
+<body>
+  <div id="game-container"></div>
+  <div class="instructions">
+    <strong>RIALO PIXEL GAME</strong><br>
+    Move: ← → or A D &nbsp; Jump: ↑ or W or SPACE<br>
+    Shoot: Z or K<br>
+    Objective: survive, shoot enemies. Bullets say "RIALO"!
+  </div>
+
+  <!-- Phaser 3 from CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+  <script>
+  // Single-file minimal pixel-style shooter using Phaser 3
+  const config = {
+    type: Phaser.AUTO,
+    parent: 'game-container',
+    width: 800,
+    height: 480,
+    backgroundColor: '#0b1020',
+    physics: {
+      default: 'arcade',
+      arcade: { gravity: { y: 800 }, debug: false }
+    },
+    scene: { preload, create, update }
+  };
+
+  const game = new Phaser.Game(config);
+
+  let player, cursors, bullets, lastFired = 0, enemies, score = 0, scoreText;
+
+  function preload() {
+    // We'll create textures at runtime (no external assets)
+  }
+
+  function create() {
+    const scene = this;
+
+    // Create a simple repeating pixel-style background using graphics
+    const g = this.add.graphics();
+    for (let y=0; y<config.height; y+=16) {
+      for (let x=0; x<config.width; x+=16) {
+        const shade = ( (x+y) % 32 === 0) ? 0x081022 : 0x07101a;
+        g.fillStyle(shade, 1).fillRect(x, y, 16, 16);
+      }
+    }
+
+    // Generate a simple pixel 'stickman' texture
+    const px = this.textures.createCanvas('player', 32, 48);
+    const ctx = px.getContext();
+    // body
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(12, 8, 8, 22); // torso
+    ctx.fillRect(10, 30, 12, 2); // hips
+    // head
+    ctx.fillRect(10, 0, 12, 10);
+    // legs
+    ctx.fillRect(10, 32, 4, 12);
+    ctx.fillRect(18, 32, 4, 12);
+    // arm (simple gun-holding arm)
+    ctx.fillRect(6, 12, 6, 3);
+    px.refresh();
+
+    // Bullet texture (we'll render text onto a tiny canvas)
+    const b = this.textures.createCanvas('bullet', 64, 16);
+    const bctx = b.getContext();
+    bctx.font = '12px monospace';
+    bctx.fillStyle = '#0ff7ff';
+    bctx.fillText('RIALO', 2, 12);
+    b.refresh();
+
+    // Enemy texture
+    const e = this.textures.createCanvas('enemy', 28, 40);
+    const ec = e.getContext();
+    ec.fillStyle = '#ff9a9a';
+    ec.fillRect(6, 6, 16, 24);
+    ec.fillStyle = '#5a0000';
+    ec.fillRect(6, 0, 16, 6);
+    e.refresh();
+
+    // Platforms (static group)
+    const platforms = this.physics.add.staticGroup();
+    // ground
+    platforms.create(400, 472, null).setDisplaySize(800, 16).refreshBody();
+    // floating platform
+    platforms.create(600, 340, null).setDisplaySize(200, 12).refreshBody();
+    platforms.create(180, 260, null).setDisplaySize(160, 12).refreshBody();
+
+    // Draw platform rectangles (visual)
+    const pf = this.add.graphics();
+    pf.fillStyle(0x223344, 1);
+    pf.fillRect(0, 464, 800, 16);
+    pf.fillRect(500, 334, 200, 12);
+    pf.fillRect(100, 254, 160, 12);
+
+    // Player sprite
+    player = this.physics.add.sprite(100, 380, 'player');
+    player.setCollideWorldBounds(true);
+    player.setBounce(0.05);
+    player.setSize(16, 44).setOffset(8, 2);
+
+    // Collide with platforms
+    this.physics.add.collider(player, platforms);
+
+    // Bullets group
+    bullets = this.physics.add.group({ classType: Phaser.GameObjects.Image, runChildUpdate: true });
+
+    // Enemies
+    enemies = this.physics.add.group();
+    spawnEnemy(this, 700, 380);
+    spawnEnemy(this, 500, 220);
+
+    this.physics.add.collider(enemies, platforms);
+    this.physics.add.collider(enemies, enemies);
+
+    // Bullet hits enemy
+    this.physics.add.overlap(bullets, enemies, (bullet, enemy) => {
+      bullet.destroy();
+      enemy.destroy();
+      score += 10;
+      scoreText.setText('Score: ' + score);
+      // spawn explosion text
+      const fx = scene.add.text(enemy.x, enemy.y-10, '+10', { font: '12px monospace', fill:'#b9ffb9' }).setOrigin(0.5);
+      scene.tweens.add({ targets: fx, y: fx.y-20, alpha:0, duration:600, onComplete: ()=>fx.destroy() });
+      // respawn enemy after a delay
+      scene.time.delayedCall(1200, ()=> spawnEnemy(scene, Phaser.Math.Between(420,780), 380));
+    });
+
+    // Player hits enemy
+    this.physics.add.collider(player, enemies, (p,e) => {
+      // simple knockback
+      p.setTint(0xff9999);
+      score = Math.max(0, score-5);
+      scoreText.setText('Score: ' + score);
+      scene.time.delayedCall(300, ()=> p.clearTint());
+    });
+
+    // Controls
+    cursors = this.input.keyboard.createCursorKeys();
+    this.input.keyboard.addKeys('W,A,S,D,Z,K');
+
+    // Score text
+    scoreText = this.add.text(620, 12, 'Score: 0', { font: '18px monospace', fill: '#dfe7ff' });
+
+    // Periodic enemy spawner
+    this.time.addEvent({ delay: 3000, loop: true, callback: ()=> spawnEnemy(scene, Phaser.Math.Between(440,760), 380) });
+  }
+
+  function update(time, delta) {
+    const keys = this.input.keyboard;
+    const left = keys.keys.find(k=>k.key === 'A')?.isDown || cursors.left.isDown;
+    const right = keys.keys.find(k=>k.key === 'D')?.isDown || cursors.right.isDown;
+    const jump = Phaser.Input.Keyboard.JustDown(cursors.up) || keys.keys.find(k=>k.key === 'W')?.isDown || Phaser.Input.Keyboard.JustDown(keys.space);
+
+    if (left) { player.setVelocityX(-160); player.setFlipX(true); }
+    else if (right) { player.setVelocityX(160); player.setFlipX(false); }
+    else { player.setVelocityX(0); }
+
+    if ( (cursors.up.isDown || keys.keys.find(k=>k.key==='W')?.isDown || keys.keys.find(k=>k.key===' ')?.isDown) && player.body.touching.down) {
+      player.setVelocityY(-420);
+    }
+
+    // Shooting (Z or K)
+    const shootKey = this.input.keyboard.addKey('Z');
+    const shootKeyK = this.input.keyboard.addKey('K');
+    if ((shootKey.isDown || shootKeyK.isDown) && time > lastFired) {
+      lastFired = time + 250;
+      fireBullet(this);
+    }
+
+    // Basic enemies AI: move toward left
+    enemies.children.each(function(en) {
+      if (!en.body) return;
+      if (en.x > player.x + 8) en.setVelocityX(-40);
+      else en.setVelocityX(40);
+    }, this);
+  }
+
+  function fireBullet(scene) {
+    const x = player.x + (player.flipX ? -20 : 20);
+    const y = player.y - 6;
+    const b = scene.add.image(x, y, 'bullet');
+    scene.physics.world.enable(b);
+    b.body.allowGravity = false;
+    b.setDepth(2);
+    b.setScale(0.9);
+    b.body.setVelocityX(player.flipX ? -420 : 420);
+    // destroy after leaving world
+    b.checkWorldBounds = true;
+    b.outOfBoundsKill = true;
+    scene.time.delayedCall(2200, ()=> { if (b && b.destroy) b.destroy(); });
+    bullets.add(b);
+  }
+
+  function spawnEnemy(scene, x, y) {
+    const e = scene.physics.add.sprite(x, y, 'enemy');
+    e.setBounce(0.2);
+    e.setCollideWorldBounds(true);
+    e.setVelocityX(Phaser.Math.Between(-40, 40));
+    enemies.add(e);
+  }
+  </script>
+</body>
+</html>
